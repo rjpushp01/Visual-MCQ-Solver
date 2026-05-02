@@ -261,13 +261,16 @@ def main():
     test_dir = args.test_dir.rstrip("/")
     test_csv  = os.path.join(test_dir, "test.csv")
     image_dir = os.path.join(test_dir, "images")
-
+    if not os.path.isdir(image_dir):
+        # Fallback to 'image' as mentioned in line 63 of the README
+        image_dir = os.path.join(test_dir, "image")
+        
     # Validate paths
     if not os.path.isfile(test_csv):
         print(f"[ERROR] test.csv not found at: {test_csv}")
         sys.exit(1)
     if not os.path.isdir(image_dir):
-        print(f"[ERROR] images/ folder not found at: {image_dir}")
+        print(f"[ERROR] Neither 'images/' nor 'image/' folder found in: {test_dir}")
         sys.exit(1)
 
     # Load test data
@@ -288,7 +291,7 @@ def main():
     
     model = Qwen2_5_VLForConditionalGeneration.from_pretrained(
         MODEL_PATH,
-        torch_dtype=torch.float16,  # keeping float16 for broader compatibility
+        torch_dtype=torch.bfloat16,  # Native precision for Qwen, perfectly supported by the target L40s GPU
         device_map=current_device_map,
         local_files_only=True,
     )
@@ -305,27 +308,40 @@ def main():
     total = len(test_df)
 
     for idx, row in test_df.iterrows():
-        # Handle inconsistencies in test.csv columns based on TA's statements
-        image_name = row["image_name"] if "image_name" in row else row.get("id", str(idx))
-        
-        if "id" in row:
-            image_id = row["id"]
+        # Robustly handle whatever column the CSV provides (image_name, image_id, or id)
+        if "image_name" in row:
+            raw_name = str(row["image_name"])
         elif "image_id" in row:
-            image_id = row["image_id"]
+            raw_name = str(row["image_id"])
+        elif "id" in row:
+            raw_name = str(row["id"])
         else:
-            image_id = image_name
+            raw_name = str(idx)
+        
+        # Strip any extension (like .png) so the output is cleanly formatted
+        base_name = os.path.splitext(raw_name)[0]
+        
+        # Output strictly requires id and image_name to be identical and extension-less
+        image_id = base_name
+        out_image_name = base_name
 
-        image_path = os.path.join(image_dir, image_name)
+        image_path = os.path.join(image_dir, raw_name)
         if not os.path.isfile(image_path):
-            image_path = os.path.join(image_dir, image_name + ".png")
+            # Search for any common image extension if the exact name isn't found
+            for ext in [".png", ".jpg", ".jpeg", ".PNG", ".JPG", ".JPEG"]:
+                temp_path = os.path.join(image_dir, base_name + ext)
+                if os.path.isfile(temp_path):
+                    image_path = temp_path
+                    break
+        
         if not os.path.isfile(image_path):
-            print(f"[WARN] Image not found: {image_name} — defaulting to 5 (skip)")
-            results.append({"id": image_id, "image_name": image_name, "option": 5})
+            print(f"[WARN] Image not found: {raw_name} — defaulting to 5 (skip)")
+            results.append({"id": image_id, "image_name": out_image_name, "option": 5})
             continue
 
         image_path = os.path.abspath(image_path)
 
-        print(f"\n[{idx+1}/{total}] Processing: {image_name}")
+        print(f"\n[{idx+1}/{total}] Processing: {raw_name}")
         pass_results = []
 
         for pass_num in range(1, NUM_PASSES + 1):
@@ -361,7 +377,7 @@ def main():
 
         results.append({
             "id":         image_id,
-            "image_name": image_name,
+            "image_name": out_image_name,
             "option":     final_answer,
         })
 
