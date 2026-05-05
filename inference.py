@@ -28,9 +28,14 @@ from qwen_vl_utils import process_vision_info
 
 MODEL_PATH        = "./model_cache"         # Downloaded by setup.bash
 NUM_PASSES        = 4                       # Number of inference passes per question
-MAX_NEW_TOKENS    = 600                     # Increased slightly for explicit step-by-step reasoning
-TEMPERATURE       = 0.6                     # Increased to force the model to explore other options on uncertain questions
+MAX_NEW_TOKENS    = 512                     # Sufficient for structured analysis output
+TEMPERATURE       = 0.6                     # Diversity for multi-pass voting
 TOP_P             = 0.75
+
+# Vision resolution caps — prevents OOM on high-res images
+# These MCQ images are text-heavy, so 512×512 to 1280×1280 is more than enough
+MIN_PIXELS = 256 * 28 * 28    # ~200K pixels
+MAX_PIXELS = 1280 * 28 * 28   # ~1M pixels (~1280×1280 max)
 
 # Voting thresholds — strict to skip uncertain questions
 CONFIDENCE_THRESHOLD  = 0.50  # Top option needs >50% of weighted votes
@@ -181,7 +186,7 @@ def aggregate_votes(pass_results: list):
 # ─────────────────────────── Inference helpers ────────────────────────────────
 
 def build_messages(image_path: str):
-    """Build the messages list for one inference call."""
+    """Build the messages list for one inference call with capped resolution."""
     return [
         {
             "role": "user",
@@ -189,6 +194,8 @@ def build_messages(image_path: str):
                 {
                     "type": "image",
                     "image": f"file://{image_path}",
+                    "min_pixels": MIN_PIXELS,
+                    "max_pixels": MAX_PIXELS,
                 },
                 {
                     "type": "text",
@@ -300,6 +307,8 @@ def main():
     processor = AutoProcessor.from_pretrained(
         MODEL_PATH,
         local_files_only=True,
+        min_pixels=MIN_PIXELS,
+        max_pixels=MAX_PIXELS,
     )
     print("[INFO] Model loaded successfully.")
 
